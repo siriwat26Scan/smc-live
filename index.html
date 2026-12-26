@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ทีมทองSmc Live</title>
+<style>
+body{margin:0;background:#0e111a;color:#eef0f6;font:15px/1.5 system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:12px}
+h1{font-size:18px;margin:0;color:#ffd35a}
+small{color:#98a0b5}
+.row{display:flex;gap:6px;margin:8px 0}
+button{flex:1;padding:9px;border:0;border-radius:10px;font:600 14px system-ui;background:#262c3d;color:#fff}
+button.on{background:#ffd35a;color:#14100a}
+canvas{display:block;width:100%;border-radius:14px;background:#121622}
+#plan{background:#161b29;border-radius:14px;padding:12px;margin-top:8px}
+#plan div{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>ทีมทองSmc <span id="px"></span></h1>
+<small id="st">กำลังโหลด...</small>
+<div class="row" id="syms"></div>
+<div class="row" id="tfs"></div>
+<canvas id="c"></canvas>
+<div id="plan"></div>
+<p><small>ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),W=456,H=520,SHOW=70;
+let sym='PAXGUSDT',tf='15m',K=[],A=null,req=0;
+
+function ema(n){const k=2/(n+1);let e=K[0].c;return K.map(c=>e+=(c.c-e)*k)}
+
+// All signals use closed candles only
+function analyze(){
+  const n=K.length,S=3,breaks=[],highs=[],lows=[];
+  let sh=null,sl=null,trend=0;
+  for(let i=S*2;i<n;i++){
+    const p=i-S,w=K.slice(p-S,i+1);
+    if(K[p].h==Math.max(...w.map(k=>k.h))){sh={i:p,v:K[p].h};highs.push(sh)}
+    if(K[p].l==Math.min(...w.map(k=>k.l))){sl={i:p,v:K[p].l};lows.push(sl)}
+    for(const [s,d] of [[sh,1],[sl,-1]]){
+      if(s&&!s.done&&(K[i].c-s.v)*d>0){
+        s.done=true;breaks.push({a:s.i,b:i,v:s.v,d,type:trend&&trend!=d?'CHoCH':'BOS'});trend=d;
+      }
+    }
+  }
+  const last=breaks[breaks.length-1];
+  if(!last)return{breaks,trend:0};
+  const d=last.d,price=K[n-1].c;
+  // leg that caused the latest break
+  let start=last.a;for(let i=last.a;i<=last.b;i++)if(d>0?K[i].l<K[start].l:K[i].h>K[start].h)start=i;
+  const lo=K[start][d>0?'l':'h'];
+  let ext=lo;for(let i=start;i<n;i++)ext=d>0?Math.max(ext,K[i].h):Math.min(ext,K[i].l);
+  // order block: last opposite candle before the leg
+  let o=start;while(o>0&&(K[o].c-K[o].o)*d>0)o--;
+  const ob={i:o,top:K[o].h,bot:K[o].l};
+  // unfilled fair value gaps inside the leg
+  const fvgs=[];
+  for(let i=Math.max(1,start);i<n-1;i++){
+    const a=d>0?K[i-1].h:K[i-1].l,c=d>0?K[i+1].l:K[i+1].h;
+    if((c-a)*d<=0)continue;
+    const later=K.slice(i+2);
+    if(later.every(k=>d>0?k.l>a:k.h<a))fvgs.push({i,top:Math.max(a,c),bot:Math.min(a,c)});
+  }
+  // untouched swing points = resting liquidity
+  const liq=(d>0?highs:lows).filter(s=>(s.v-price)*d>0&&K.slice(s.i+1).every(k=>d>0?k.h<s.v:k.l>s.v))
+    .sort((x,y)=>(x.v-y.v)*d);
+  // latest sweep: wick through a swing, close back inside
+  let sweep=null;
+  for(let i=n-1;i>n-40&&!sweep;i--){
+    if(lows.some(s=>s.i<i-S&&K[i].l<s.v&&K[i].c>s.v))sweep={i,v:K[i].l,d:1};
+    else if(highs.some(s=>s.i<i-S&&K[i].h>s.v&&K[i].c<s.v))sweep={i,v:K[i].h,d:-1};
+  }
+  const res={breaks,trend:d,ob,fvgs,liq,sweep,start,lo,ext,plan:null,why:''};
+  // plan: wait for a pullback into the nearest zone, with the trend
+  const zones=[...fvgs,ob].filter(z=>(price-(d>0?z.top:z.bot))*d>0).sort((x,y)=>d>0?y.top-x.top:x.bot-y.bot);
+  const z=zones[0];
+  if(!z){res.why='ไม่มีโซนให้รอย่อกลับ';return res}
+  const tr=K.slice(-14).reduce((s,k)=>s+k.h-k.l,0)/14;
+  const entry=d>0?z.top:z.bot,stop=(d>0?z.bot:z.top)-d*tr*.25,risk=Math.abs(entry-stop);
+  const targets=[...new Set([...liq.map(s=>s.v),ext])].filter(v=>(v-entry)*d>=risk*1.5).sort((x,y)=>(x-y)*d);
+  if(!targets.length){res.why='กำไรต่อความเสี่ยงต่ำกว่า 1 : 1.5';return res}
+  res.plan={entry,stop,tp:targets[0],tp2:targets[1],rr:Math.abs(targets[0]-entry)/risk};
+  return res;
+}
+
+const f=v=>v.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+function draw(){
+  const dpr=devicePixelRatio||1;cv.width=cv.clientWidth*dpr;cv.height=cv.width*H/W;
+  const s=cv.width/W;g.setTransform(s,0,0,s,0,0);
+  const first=K.length-SHOW,V=K.slice(first),P=A.plan;
+  let lo=Math.min(...V.map(k=>k.l)),hi=Math.max(...V.map(k=>k.h));
+  if(P){lo=Math.min(lo,P.stop,P.tp);hi=Math.max(hi,P.stop,P.tp)}
+  const pad=(hi-lo)*.06;lo-=pad;hi+=pad;
+  const X=i=>6+(i-first)*5.4,Y=v=>H-(v-lo)/(hi-lo)*H,R=6+SHOW*5.4;
+  const txt=(t,x,y,c,al)=>{g.fillStyle=c;g.font='600 11px system-ui';g.textAlign=al||'left';g.fillText(t,x,y)};
+  const line=(x0,x1,v,c,dash)=>{g.strokeStyle=c;g.lineWidth=1;g.setLineDash(dash?[4,3]:[]);g.beginPath();g.moveTo(x0,Y(v));g.lineTo(x1,Y(v));g.stroke();g.setLineDash([])};
+  const zone=(z,c,t)=>{const x=Math.max(0,X(z.i));g.fillStyle=c;g.fillRect(x,Y(z.top),R-x,Math.max(2,Y(z.bot)-Y(z.top)));txt(t,x+3,Y(z.top)+11,'#fff')};
+  if(A.ob){zone(A.ob,'rgba(169,139,255,.3)','OB');A.fvgs.slice(-3).forEach(z=>zone(z,'rgba(45,212,191,.22)','FVG'));}
+  for(const [n,c] of [[20,'#e8b34b'],[50,'#a98bff']]){const e=ema(n);g.strokeStyle=c;g.lineWidth=1.2;g.beginPath();
+    for(let i=first;i<K.length;i++)i==first?g.moveTo(X(i),Y(e[i])):g.lineTo(X(i),Y(e[i]));g.stroke();txt('— EMA'+n,n==20?8:74,H-6,c)}
+  V.forEach((k,j)=>{const x=X(first+j),c=k.c>=k.o?'#26c28a':'#ef5370';g.fillStyle=c;g.fillRect(x-.5,Y(k.h),1,Y(k.l)-Y(k.h));
+    g.fillRect(x-2,Y(Math.max(k.o,k.c)),4,Math.max(1,Math.abs(Y(k.o)-Y(k.c))))});
+  A.breaks.filter(b=>b.b>first).slice(-4).forEach(b=>{const x0=Math.max(0,X(b.a)),c=b.type=='CHoCH'?'#6ec6ff':'#cfd3e0';
+    line(x0,X(b.b),b.v,c,1);txt(b.type,(x0+X(b.b))/2,Y(b.v)+(b.d>0?-4:12),c,'center')});
+  if(A.liq)A.liq.slice(0,2).forEach(l=>{const x=Math.max(0,X(l.i));line(x,R,l.v,'#ffd35a',1);txt('$$$',x,Y(l.v)-3,'#ffd35a')});
+  if(A.sweep&&A.sweep.i>first){const w=A.sweep;g.strokeStyle='#ffd35a';g.beginPath();g.arc(X(w.i),Y(w.v),8,0,6.283);g.stroke();txt('Sweep',X(w.i),Y(w.v)+(w.d>0?20:-12),'#ffd35a','center')}
+  if(A.ob)for(const r of [.5,.618,.786]){const v=A.ext-(A.ext-A.lo)*r;line(Math.max(0,X(A.start)),R,v,'rgba(255,166,77,.55)');txt(r,R+3,Y(v)+4,'#ffa64d')}
+  if(P)for(const [v,n,c] of [[P.entry,'เข้า','#fff'],[P.stop,'SL','#ff7b93'],[P.tp,'TP','#4ee6aa']]){line(R-90,W,v,c);txt(n+' '+f(v),W-3,Y(v)-3,c,'right')}
+}
+
+function show(){
+  const P=A.plan,d=A.trend,row=(a,b)=>`<div><small>${a}</small><b>${b}</b></div>`;
+  let h=row('แนวโน้ม',d>0?'ขาขึ้น':d<0?'ขาลง':'ยังไม่ชัด');
+  if(P){
+    h+=row('แผน',(d>0?'รอ BUY':'รอ SELL')+' ที่โซน')+row('จุดเข้า',f(P.entry))+row('SL',f(P.stop))+row('TP',f(P.tp))+(P.tp2?row('TP2',f(P.tp2)):'')+row('เสี่ยง : กำไร','1 : '+P.rr.toFixed(1));
+    if(sym=='PAXGUSDT'){const loss=Math.abs(P.entry-P.stop);
+      h+=row('โดน SL ที่ 0.01 lot','ประมาณ $'+loss.toFixed(1));
+      if(loss>2)h+=`<div style="color:#ff7b93">ทุน 100 USD: ไม้นี้เสี่ยง ${loss.toFixed(0)}% เกิน 2% ของทุน</div>`;}
+  }else h+=row('แผน','ยังไม่เข้า')+row('เพราะ',A.why||'ข้อมูลโครงสร้างไม่พอ');
+  $('plan').innerHTML=h;
+}
+
+async function load(){
+  const id=++req;
+  try{
+    const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=${tf}&limit=500`);
+    if(!r.ok)throw Error(r.status);
+    const all=(await r.json()).map(a=>({o:+a[1],h:+a[2],l:+a[3],c:+a[4],end:a[6]}));
+    if(id!=req)return;
+    $('px').textContent=f(all[all.length-1].c);
+    K=all.filter(k=>k.end<Date.now());A=analyze();draw();show();
+    $('st').textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH')+' · สัญญาณจากแท่งที่ปิดแล้ว';
+  }catch(e){if(id==req)$('st').textContent='โหลดข้อมูลไม่สำเร็จ ('+e.message+') ตัวเลขด้านล่างอาจเก่า'}
+}
+function buttons(el,list,cur,set){$(el).innerHTML='';list.forEach(([v,t])=>{const b=document.createElement('button');b.textContent=t;b.className=v==cur?'on':'';
+  b.onclick=()=>{set(v);K=[];A=null;g.clearRect(0,0,W,H);$('plan').textContent='';$('px').textContent='';$('st').textContent='กำลังโหลด...';menu();load()};$(el).append(b)})}
+function menu(){buttons('syms',[['PAXGUSDT','ทอง'],['BTCUSDT','BTC']],sym,v=>sym=v);buttons('tfs',[['5m','M5'],['15m','M15'],['1h','H1'],['4h','H4']],tf,v=>tf=v)}
+addEventListener('resize',()=>A&&draw());
+menu();load();setInterval(load,30000);
+</script>
+</body>
+</html>

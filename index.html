@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ทีมทองSmc Live</title>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;background:#0e111a;color:#eef0f6;font:15px/1.5 system-ui,sans-serif}
 main{max-width:480px;margin:0 auto;padding:12px}
@@ -12,7 +13,9 @@ small{color:#98a0b5}
 .row{display:flex;gap:6px;margin:8px 0}
 button{flex:1;padding:9px;border:0;border-radius:10px;font:600 14px system-ui;background:#262c3d;color:#fff}
 button.on{background:#ffd35a;color:#14100a}
-canvas{display:block;width:100%;border-radius:14px;background:#121622}
+#box{position:relative;height:60vh;min-height:380px;border-radius:14px;overflow:hidden;background:#121622}
+#chart{position:absolute;inset:0}
+canvas#c{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
 #plan{background:#161b29;border-radius:14px;padding:12px;margin-top:8px}
 #plan div{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
 </style>
@@ -23,12 +26,13 @@ canvas{display:block;width:100%;border-radius:14px;background:#121622}
 <small id="st">กำลังโหลด...</small>
 <div class="row" id="syms"></div>
 <div class="row" id="tfs"></div>
-<canvas id="c"></canvas>
+<div id="box"><div id="chart"></div><canvas id="c"></canvas></div>
+<div class="row"><button id="now">ไปแท่งล่าสุด</button></div>
 <div id="plan"></div>
-<p><small>ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
+<p><small>v4 · ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
 </main>
 <script>
-const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),W=456,H=520,SHOW=70;
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
 let sym='PAXGUSDT',tf='15m',K=[],A=null,req=0,L=null;
 
 function ema(n){const k=2/(n+1);let e=K[0].c;return K.map(c=>e+=(c.c-e)*k)}
@@ -95,32 +99,45 @@ function analyze(){
 }
 
 const f=v=>v.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
-function draw(){
-  const dpr=devicePixelRatio||1;cv.width=cv.clientWidth*dpr;cv.height=cv.width*H/W;
-  const s=cv.width/W;g.setTransform(s,0,0,s,0,0);
-  const first=K.length-SHOW,V=K.slice(first),P=A.plan;
-  let lo=Math.min(...V.map(k=>k.l)),hi=Math.max(...V.map(k=>k.h));
-  if(P){const e=P.tp3||P.tp;lo=Math.min(lo,P.stop,e);hi=Math.max(hi,P.stop,e)}
-  const pad=(hi-lo)*.06;lo-=pad;hi+=pad;
-  const X=i=>6+(i-first)*5.4,Y=v=>H-(v-lo)/(hi-lo)*H,R=6+SHOW*5.4;
+const TZ=7*3600;
+const chart=LightweightCharts.createChart($('chart'),{autoSize:true,
+  layout:{background:{color:'#121622'},textColor:'#98a0b5'},grid:{vertLines:{color:'#1b2030'},horzLines:{color:'#1b2030'}},
+  crosshair:{mode:0},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:6,barSpacing:7},rightPriceScale:{borderColor:'#262c3d'}});
+const candles=chart.addCandlestickSeries({upColor:'#26c28a',downColor:'#ef5370',wickUpColor:'#26c28a',wickDownColor:'#ef5370',borderVisible:false,priceFormat:{type:'price',precision:2,minMove:.01}});
+const emas=[[20,'#e8b34b'],[50,'#a98bff']].map(([n,color])=>[n,chart.addLineSeries({color,lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false})]);
+let lines=[];
+const bar=k=>({time:k.t,open:k.o,high:k.h,low:k.l,close:k.c});
+function render(all,fit){
+  candles.setData(all.map(bar));
+  for(const [n,line] of emas){const e=ema(n);line.setData(K.map((k,i)=>({time:k.t,value:e[i]})))}
+  lines.forEach(l=>candles.removePriceLine(l));lines=[];
+  const add=(price,color,title,lineStyle=0)=>lines.push(candles.createPriceLine({price,color,title,lineStyle,lineWidth:1,axisLabelVisible:true}));
+  const P=A.plan;
+  if(P){add(P.entry,'#ffffff','เข้า');add(P.stop,'#ff7b93','SL');add(P.tp,'#4ee6aa','TP1');if(P.tp3){add(P.tp2,'#4ee6aa','TP2');add(P.tp3,'#4ee6aa','TP3')}}
+  if(A.liq)A.liq.slice(0,2).forEach(l=>add(l.v,'#ffd35a','$$$',2));
+  if(fit)chart.timeScale().setVisibleLogicalRange({from:all.length-70,to:all.length+8});
+}
+// zones and structure drawn on top; follows pan and zoom
+function overlay(){
+  requestAnimationFrame(overlay);
+  const d=devicePixelRatio||1,w=cv.parentNode.clientWidth,h=cv.parentNode.clientHeight;
+  if(cv.width!=Math.round(w*d)||cv.height!=Math.round(h*d)){cv.width=w*d;cv.height=h*d;cv.style.width=w+'px';cv.style.height=h+'px'}
+  g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+  if(!A)return;
+  const ts=chart.timeScale(),R=ts.width(),B=h-ts.height(),X=i=>ts.logicalToCoordinate(i),Y=v=>candles.priceToCoordinate(v);
+  if(X(0)===null||Y(K[0].c)===null)return;
+  g.save();g.beginPath();g.rect(0,0,R,B);g.clip();
   const txt=(t,x,y,c,al)=>{g.fillStyle=c;g.font='600 11px system-ui';g.textAlign=al||'left';g.fillText(t,x,y)};
   const line=(x0,x1,v,c,dash)=>{g.strokeStyle=c;g.lineWidth=1;g.setLineDash(dash?[4,3]:[]);g.beginPath();g.moveTo(x0,Y(v));g.lineTo(x1,Y(v));g.stroke();g.setLineDash([])};
-  const zone=(z,c,t)=>{const x=Math.max(0,X(z.i));g.fillStyle=c;g.fillRect(x,Y(z.top),R-x,Math.max(2,Y(z.bot)-Y(z.top)));txt(t,x+3,Y(z.top)+11,'#fff')};
-  if(A.ob){zone(A.ob,'rgba(169,139,255,.3)','OB');A.fvgs.slice(-3).forEach(z=>zone(z,'rgba(45,212,191,.22)','FVG'));}
-  for(const [n,c] of [[20,'#e8b34b'],[50,'#a98bff']]){const e=ema(n);g.strokeStyle=c;g.lineWidth=1.2;g.beginPath();
-    for(let i=first;i<K.length;i++)i==first?g.moveTo(X(i),Y(e[i])):g.lineTo(X(i),Y(e[i]));g.stroke();txt('— EMA'+n,n==20?8:74,H-6,c)}
-  V.forEach((k,j)=>{const x=X(first+j),c=k.c>=k.o?'#26c28a':'#ef5370';g.fillStyle=c;g.fillRect(x-.5,Y(k.h),1,Y(k.l)-Y(k.h));
-    g.fillRect(x-2,Y(Math.max(k.o,k.c)),4,Math.max(1,Math.abs(Y(k.o)-Y(k.c))))});
-  if(L&&L.end>=Date.now()){const x=X(K.length),c=L.c>=L.o?'#26c28a':'#ef5370';g.fillStyle=c;g.fillRect(x-.5,Y(L.h),1,Y(L.l)-Y(L.h));g.fillRect(x-2,Y(Math.max(L.o,L.c)),4,Math.max(1,Math.abs(Y(L.o)-Y(L.c))))}
-  if(L){line(6,W,L.c,'rgba(255,255,255,.45)',1);txt(f(L.c),6,Y(L.c)-3,'#fff')}
-  A.breaks.filter(b=>b.b>first).slice(-4).forEach(b=>{const x0=Math.max(0,X(b.a)),c=b.type=='CHoCH'?'#6ec6ff':'#cfd3e0';
-    line(x0,X(b.b),b.v,c,1);txt(b.type,(x0+X(b.b))/2,Y(b.v)+(b.d>0?-4:12),c,'center')});
-  if(A.liq)A.liq.slice(0,2).forEach(l=>{const x=Math.max(0,X(l.i));line(x,R,l.v,'#ffd35a',1);txt('$$$',x,Y(l.v)-3,'#ffd35a')});
-  if(A.sweep&&A.sweep.i>first){const w=A.sweep;g.strokeStyle='#ffd35a';g.beginPath();g.arc(X(w.i),Y(w.v),8,0,6.283);g.stroke();txt('Sweep',X(w.i),Y(w.v)+(w.d>0?20:-12),'#ffd35a','center')}
-  if(A.ob)for(const r of [.5,.618,.786]){const v=A.ext-(A.ext-A.lo)*r;line(Math.max(0,X(A.start)),R,v,'rgba(255,166,77,.55)');txt(r,R+3,Y(v)+4,'#ffa64d')}
-  if(P)for(const [v,n,c] of [[P.entry,'เข้า','#fff'],[P.stop,'SL','#ff7b93'],[P.tp,'TP1','#4ee6aa'],...(P.tp3?[[P.tp2,'TP2','#4ee6aa'],[P.tp3,'TP3','#4ee6aa']]:[])]){line(R-90,W,v,c);txt(n+' '+f(v),W-3,Y(v)-3,c,'right')}
+  const zone=(z,c,t)=>{const x=X(z.i);g.fillStyle=c;g.fillRect(x,Y(z.top),R-x,Math.max(2,Y(z.bot)-Y(z.top)));txt(t,Math.max(3,x+3),Y(z.top)+11,'#fff')};
+  if(A.ob){zone(A.ob,'rgba(169,139,255,.28)','OB');A.fvgs.slice(-3).forEach(z=>zone(z,'rgba(45,212,191,.2)','FVG'));
+    for(const r of [.5,.618,.786]){const v=A.ext-(A.ext-A.lo)*r;line(X(A.start),X(K.length+2),v,'rgba(255,166,77,.55)');txt(r,X(K.length+2)+3,Y(v)+4,'#ffa64d')}}
+  A.breaks.slice(-6).forEach(b=>{const c=b.type=='CHoCH'?'#6ec6ff':'#cfd3e0';line(X(b.a),X(b.b),b.v,c,1);txt(b.type,(X(b.a)+X(b.b))/2,Y(b.v)+(b.d>0?-4:12),c,'center')});
+  if(A.sweep){const s=A.sweep;g.strokeStyle='#ffd35a';g.beginPath();g.arc(X(s.i),Y(s.v),8,0,6.283);g.stroke();txt('Sweep',X(s.i),Y(s.v)+(s.d>0?20:-12),'#ffd35a','center')}
+  g.restore();
 }
-
+overlay();
+$('now').onclick=()=>chart.timeScale().scrollToRealTime();
 function show(){
   const P=A.plan,d=A.trend,row=(a,b)=>`<div><small>${a}</small><b>${b}</b></div>`;
   let h=row('แนวโน้ม',d>0?'ขาขึ้น':d<0?'ขาลง':'ยังไม่ชัด');
@@ -134,23 +151,44 @@ function show(){
   $('plan').innerHTML=h;
 }
 
-async function load(){
+let ws=null,lastMsg=0;
+const parse=a=>({t:a[0]/1000+TZ,o:+a[1],h:+a[2],l:+a[3],c:+a[4]});
+function tick(k){
+  $('px').textContent=f(k.c);
+  $('st').textContent='ราคาล่าสุด '+new Date().toLocaleTimeString('th-TH')+' · สัญญาณจากแท่งที่ปิดแล้ว';
+}
+async function load(fit){
   const id=++req;
   try{
-    const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=${tf}&limit=500`);
+    const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=${tf}&limit=500`,{cache:'no-store'});
     if(!r.ok)throw Error(r.status);
-    const all=(await r.json()).map(a=>({o:+a[1],h:+a[2],l:+a[3],c:+a[4],end:a[6]}));
+    const all=(await r.json()).map(parse);
     if(id!=req)return;
-    $('px').textContent=f(all[all.length-1].c);
-    K=all.filter(k=>k.end<Date.now());L=all[all.length-1];A=analyze();draw();show();
-    $('st').textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH')+' · สัญญาณจากแท่งที่ปิดแล้ว';
+    L=all[all.length-1];K=all.slice(0,-1);A=analyze();render(all,fit);show();tick(L);
   }catch(e){if(id==req)$('st').textContent='โหลดข้อมูลไม่สำเร็จ ('+e.message+') ตัวเลขด้านล่างอาจเก่า'}
 }
+function apply(k){
+  if(!L||k.t<L.t)return;
+  const rolled=k.t>L.t;L=k;candles.update(bar(k));tick(k);
+  if(rolled)load(false);   // a candle closed: recompute signals
+}
+function connect(){
+  if(ws){ws.onmessage=ws.onclose=null;ws.close()}
+  const sock=ws=new WebSocket(`wss://data-stream.binance.vision/ws/${sym.toLowerCase()}@kline_${tf}`);
+  sock.onmessage=e=>{const k=JSON.parse(e.data).k;if(k){lastMsg=Date.now();apply({t:k.t/1000+TZ,o:+k.o,h:+k.h,l:+k.l,c:+k.c})}};
+  sock.onclose=()=>setTimeout(()=>{if(ws==sock)connect()},3000);
+}
+// fallback when the stream is blocked or quiet
+setInterval(async()=>{
+  if(Date.now()-lastMsg<5000||!L)return;
+  const id=req;
+  try{const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=${tf}&limit=2`,{cache:'no-store'});
+    const a=await r.json();if(id==req)a.map(parse).forEach(apply)}catch(e){$('st').textContent='เชื่อมต่อราคาไม่ได้ กำลังลองใหม่'}
+},3000);
 function buttons(el,list,cur,set){$(el).innerHTML='';list.forEach(([v,t])=>{const b=document.createElement('button');b.textContent=t;b.className=v==cur?'on':'';
-  b.onclick=()=>{set(v);K=[];A=null;g.clearRect(0,0,W,H);$('plan').textContent='';$('px').textContent='';$('st').textContent='กำลังโหลด...';menu();load()};$(el).append(b)})}
+  b.onclick=()=>{set(v);K=[];A=null;L=null;candles.setData([]);emas.forEach(e=>e[1].setData([]));$('plan').textContent='';$('px').textContent='';$('st').textContent='กำลังโหลด...';menu();load(true);connect()};$(el).append(b)})}
 function menu(){buttons('syms',[['PAXGUSDT','ทอง'],['BTCUSDT','BTC']],sym,v=>sym=v);buttons('tfs',[['1m','M1'],['5m','M5'],['15m','M15'],['30m','M30'],['1h','H1'],['4h','H4']],tf,v=>tf=v)}
-addEventListener('resize',()=>A&&draw());
-menu();load();setInterval(load,3000);
+menu();load(true);connect();
 </script>
 </body>
 </html>

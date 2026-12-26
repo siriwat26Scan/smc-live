@@ -79,6 +79,13 @@ function analyze(){
   const zones=[...fvgs,ob].filter(z=>(price-(d>0?z.top:z.bot))*d>0).sort((x,y)=>d>0?y.top-x.top:x.bot-y.bot);
   const z=zones[0];
   if(!z){res.why='ไม่มีโซนให้รอย่อกลับ';return res}
+  if(sym=='PAXGUSDT'){
+    const entry=d>0?z.top:z.bot,need=Math.abs(z.top-z.bot)+.5;
+    if(need>8){res.why='SL ตามโครงสร้างเกิน 800 จุด';return res}
+    const risk=Math.max(5,need),t3=Math.min(18,Math.max(15,(ext-entry)*d));
+    res.plan={entry,stop:entry-d*risk,tp:entry+d*5,tp2:entry+d*12,tp3:entry+d*t3,rr:t3/risk};
+    return res;
+  }
   const tr=K.slice(-14).reduce((s,k)=>s+k.h-k.l,0)/14;
   const entry=d>0?z.top:z.bot,stop=(d>0?z.bot:z.top)-d*tr*.25,risk=Math.abs(entry-stop);
   const targets=[...new Set([...liq.map(s=>s.v),ext])].filter(v=>(v-entry)*d>=risk*1.5).sort((x,y)=>(x-y)*d);
@@ -93,7 +100,7 @@ function draw(){
   const s=cv.width/W;g.setTransform(s,0,0,s,0,0);
   const first=K.length-SHOW,V=K.slice(first),P=A.plan;
   let lo=Math.min(...V.map(k=>k.l)),hi=Math.max(...V.map(k=>k.h));
-  if(P){lo=Math.min(lo,P.stop,P.tp);hi=Math.max(hi,P.stop,P.tp)}
+  if(P){const e=P.tp3||P.tp;lo=Math.min(lo,P.stop,e);hi=Math.max(hi,P.stop,e)}
   const pad=(hi-lo)*.06;lo-=pad;hi+=pad;
   const X=i=>6+(i-first)*5.4,Y=v=>H-(v-lo)/(hi-lo)*H,R=6+SHOW*5.4;
   const txt=(t,x,y,c,al)=>{g.fillStyle=c;g.font='600 11px system-ui';g.textAlign=al||'left';g.fillText(t,x,y)};
@@ -109,18 +116,19 @@ function draw(){
   if(A.liq)A.liq.slice(0,2).forEach(l=>{const x=Math.max(0,X(l.i));line(x,R,l.v,'#ffd35a',1);txt('$$$',x,Y(l.v)-3,'#ffd35a')});
   if(A.sweep&&A.sweep.i>first){const w=A.sweep;g.strokeStyle='#ffd35a';g.beginPath();g.arc(X(w.i),Y(w.v),8,0,6.283);g.stroke();txt('Sweep',X(w.i),Y(w.v)+(w.d>0?20:-12),'#ffd35a','center')}
   if(A.ob)for(const r of [.5,.618,.786]){const v=A.ext-(A.ext-A.lo)*r;line(Math.max(0,X(A.start)),R,v,'rgba(255,166,77,.55)');txt(r,R+3,Y(v)+4,'#ffa64d')}
-  if(P)for(const [v,n,c] of [[P.entry,'เข้า','#fff'],[P.stop,'SL','#ff7b93'],[P.tp,'TP','#4ee6aa']]){line(R-90,W,v,c);txt(n+' '+f(v),W-3,Y(v)-3,c,'right')}
+  if(P)for(const [v,n,c] of [[P.entry,'เข้า','#fff'],[P.stop,'SL','#ff7b93'],[P.tp,'TP1','#4ee6aa'],...(P.tp3?[[P.tp2,'TP2','#4ee6aa'],[P.tp3,'TP3','#4ee6aa']]:[])]){line(R-90,W,v,c);txt(n+' '+f(v),W-3,Y(v)-3,c,'right')}
 }
 
 function show(){
   const P=A.plan,d=A.trend,row=(a,b)=>`<div><small>${a}</small><b>${b}</b></div>`;
   let h=row('แนวโน้ม',d>0?'ขาขึ้น':d<0?'ขาลง':'ยังไม่ชัด');
   if(P){
-    h+=row('แผน',(d>0?'รอ BUY':'รอ SELL')+' ที่โซน')+row('จุดเข้า',f(P.entry))+row('SL',f(P.stop))+row('TP',f(P.tp))+(P.tp2?row('TP2',f(P.tp2)):'')+row('เสี่ยง : กำไร','1 : '+P.rr.toFixed(1));
+    h+=row('แผน',(d>0?'รอ BUY':'รอ SELL')+' ที่โซน')+row('จุดเข้า',f(P.entry))+row('SL',f(P.stop))+row('TP1',f(P.tp))+(P.tp2?row('TP2',f(P.tp2)):'')+(P.tp3?row('TP3',f(P.tp3)):'')+row(P.tp3?'เสี่ยง : กำไร (TP3)':'เสี่ยง : กำไร','1 : '+P.rr.toFixed(1));
     if(sym=='PAXGUSDT'){const loss=Math.abs(P.entry-P.stop);
       h+=row('โดน SL ที่ 0.01 lot','ประมาณ $'+loss.toFixed(1));
-      if(loss>2)h+=`<div style="color:#ff7b93">ทุน 100 USD: ไม้นี้เสี่ยง ${loss.toFixed(0)}% เกิน 2% ของทุน</div>`;}
+      h+=row('คิดเป็นของทุน 100 USD',loss.toFixed(0)+'%');}
   }else h+=row('แผน','ยังไม่เข้า')+row('เพราะ',A.why||'ข้อมูลโครงสร้างไม่พอ');
+  if([0,6].includes(new Date().getUTCDay())&&sym=='PAXGUSDT')h+='<div style="color:#ff7b93">เสาร์อาทิตย์ตลาด XAUUSD ปิด อย่าใช้ราคานี้เปิดออเดอร์</div>';
   $('plan').innerHTML=h;
 }
 
@@ -138,7 +146,7 @@ async function load(){
 }
 function buttons(el,list,cur,set){$(el).innerHTML='';list.forEach(([v,t])=>{const b=document.createElement('button');b.textContent=t;b.className=v==cur?'on':'';
   b.onclick=()=>{set(v);K=[];A=null;g.clearRect(0,0,W,H);$('plan').textContent='';$('px').textContent='';$('st').textContent='กำลังโหลด...';menu();load()};$(el).append(b)})}
-function menu(){buttons('syms',[['PAXGUSDT','ทอง'],['BTCUSDT','BTC']],sym,v=>sym=v);buttons('tfs',[['5m','M5'],['15m','M15'],['1h','H1'],['4h','H4']],tf,v=>tf=v)}
+function menu(){buttons('syms',[['PAXGUSDT','ทอง'],['BTCUSDT','BTC']],sym,v=>sym=v);buttons('tfs',[['1m','M1'],['5m','M5'],['15m','M15'],['30m','M30'],['1h','H1'],['4h','H4']],tf,v=>tf=v)}
 addEventListener('resize',()=>A&&draw());
 menu();load();setInterval(load,30000);
 </script>

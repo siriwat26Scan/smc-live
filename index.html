@@ -15,6 +15,7 @@ button{flex:1;padding:9px;border:0;border-radius:10px;font:600 14px system-ui;ba
 button.on{background:#ffd35a;color:#14100a}
 #box{position:relative;height:60vh;min-height:380px;border-radius:14px;overflow:hidden;background:#121622}
 #chart{position:absolute;inset:0}
+input{flex:2;min-width:0;padding:9px;border-radius:10px;border:1px solid #333a4d;background:#161b29;color:#fff;font:14px system-ui}
 canvas#c{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
 #plan{background:#161b29;border-radius:14px;padding:12px;margin-top:8px}
 #plan div{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
@@ -26,10 +27,13 @@ canvas#c{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
 <small id="st">กำลังโหลด...</small>
 <div class="row" id="syms"></div>
 <div class="row" id="tfs"></div>
+<div class="row"><input id="hfm" type="number" inputmode="decimal" placeholder="ราคา Sell HFM"><button id="set">ปรับให้ตรง</button><button id="clr">ล้าง</button></div>
+<div class="row"><button id="auto">ทองปรับอัตโนมัติ: เปิด</button></div>
+<small id="off"></small>
 <div id="box"><div id="chart"></div><canvas id="c"></canvas></div>
 <div class="row"><button id="now">ไปแท่งล่าสุด</button></div>
 <div id="plan"></div>
-<p><small>v4 · ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
+<p><small>v6 · ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
 </main>
 <script>
 const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
@@ -152,7 +156,38 @@ function show(){
 }
 
 let ws=null,lastMsg=0;
-const parse=a=>({t:a[0]/1000+TZ,o:+a[1],h:+a[2],l:+a[3],c:+a[4]});
+const offs={PAXGUSDT:0,BTCUSDT:0};
+try{Object.assign(offs,JSON.parse(localStorage.getItem('smcOff')))}catch(e){}
+const bar4=(t,o,h,l,c)=>{const d=offs[sym];return{t:t/1000+TZ,o:+o+d,h:+h+d,l:+l+d,c:+c+d}};
+const parse=a=>bar4(a[0],a[1],a[2],a[3],a[4]);
+let auto=true,autoMsg='';
+try{auto=localStorage.getItem('smcAuto')!='0'}catch(e){}
+function setAuto(v){auto=v;try{localStorage.setItem('smcAuto',v?'1':'0')}catch(e){}note()}
+async function sync(){
+  if(!auto||sym!='PAXGUSDT'||!L)return;
+  const id=req;
+  try{
+    const j=await(await fetch('https://xaus.com/api/v1/spot',{cache:'no-store'})).json();
+    if(id!=req||!auto||!L)return;
+    const v=+j.spot_usd_oz;
+    if(j.stale){autoMsg='ตลาดทองปิดหรือราคาสปอตไม่สด ยังไม่ปรับ';return note()}
+    const d=v-(L.c-offs[sym]);
+    if(!(Math.abs(d)<v*.03)){autoMsg='ราคาสปอตผิดปกติ ยังไม่ปรับ';return note()}
+    autoMsg='ปรับตามทองสปอต อาจต่างจาก HFM เล็กน้อย';
+    if(Math.abs(d-offs[sym])>.3)setOff(d);else note();
+  }catch(e){autoMsg='ดึงราคาสปอตไม่ได้ ใช้ช่องพิมพ์แทน';note()}
+}
+function note(){$('auto').textContent='ทองปรับอัตโนมัติ: '+(auto?'เปิด':'ปิด');
+  if(auto&&sym=='PAXGUSDT'&&autoMsg){$('off').textContent=autoMsg+(offs[sym]?' ('+(offs[sym]>0?'+':'')+offs[sym].toFixed(2)+')':'');return}
+  $('off').textContent=offs[sym]?'ปรับส่วนต่าง '+(offs[sym]>0?'+':'')+offs[sym].toFixed(2):'ยังไม่ปรับ (ราคา Binance)'}
+function setOff(v){offs[sym]=v;try{localStorage.setItem('smcOff',JSON.stringify(offs))}catch(e){}note();L=null;load(false)}
+$('set').onclick=()=>{const v=parseFloat($('hfm').value);if(!L||!(v>0))return;
+  const d=v-(L.c-offs[sym]);
+  if(Math.abs(d)>v*.03){$('off').textContent='ราคาต่างกันเกิน 3% ตรวจว่าพิมพ์ถูกและเลือกทอง/BTC ถูก';return}
+  $('hfm').value='';if(sym=='PAXGUSDT')setAuto(false);setOff(d)};
+$('clr').onclick=()=>{if(sym=='PAXGUSDT')setAuto(false);setOff(0)};
+$('auto').onclick=()=>{setAuto(!auto);autoMsg='';note();sync()};
+setInterval(sync,30000);
 function tick(k){
   $('px').textContent=f(k.c);
   $('st').textContent='ราคาล่าสุด '+new Date().toLocaleTimeString('th-TH')+' · สัญญาณจากแท่งที่ปิดแล้ว';
@@ -175,7 +210,7 @@ function apply(k){
 function connect(){
   if(ws){ws.onmessage=ws.onclose=null;ws.close()}
   const sock=ws=new WebSocket(`wss://data-stream.binance.vision/ws/${sym.toLowerCase()}@kline_${tf}`);
-  sock.onmessage=e=>{const k=JSON.parse(e.data).k;if(k){lastMsg=Date.now();apply({t:k.t/1000+TZ,o:+k.o,h:+k.h,l:+k.l,c:+k.c})}};
+  sock.onmessage=e=>{const k=JSON.parse(e.data).k;if(k){lastMsg=Date.now();apply(bar4(k.t,k.o,k.h,k.l,k.c))}};
   sock.onclose=()=>setTimeout(()=>{if(ws==sock)connect()},3000);
 }
 // fallback when the stream is blocked or quiet
@@ -186,9 +221,9 @@ setInterval(async()=>{
     const a=await r.json();if(id==req)a.map(parse).forEach(apply)}catch(e){$('st').textContent='เชื่อมต่อราคาไม่ได้ กำลังลองใหม่'}
 },3000);
 function buttons(el,list,cur,set){$(el).innerHTML='';list.forEach(([v,t])=>{const b=document.createElement('button');b.textContent=t;b.className=v==cur?'on':'';
-  b.onclick=()=>{set(v);K=[];A=null;L=null;candles.setData([]);emas.forEach(e=>e[1].setData([]));$('plan').textContent='';$('px').textContent='';$('st').textContent='กำลังโหลด...';menu();load(true);connect()};$(el).append(b)})}
+  b.onclick=()=>{set(v);K=[];A=null;L=null;candles.setData([]);emas.forEach(e=>e[1].setData([]));$('plan').textContent='';$('px').textContent='';$('st').textContent='กำลังโหลด...';menu();note();load(true).then(sync);connect()};$(el).append(b)})}
 function menu(){buttons('syms',[['PAXGUSDT','ทอง'],['BTCUSDT','BTC']],sym,v=>sym=v);buttons('tfs',[['1m','M1'],['5m','M5'],['15m','M15'],['30m','M30'],['1h','H1'],['4h','H4']],tf,v=>tf=v)}
-menu();load(true);connect();
+menu();note();load(true).then(sync);connect();
 </script>
 </body>
 </html>

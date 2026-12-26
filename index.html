@@ -13,7 +13,7 @@ small{color:#98a0b5}
 .row{display:flex;gap:6px;margin:8px 0}
 button{flex:1;padding:9px;border:0;border-radius:10px;font:600 14px system-ui;background:#262c3d;color:#fff}
 button.on{background:#ffd35a;color:#14100a}
-#box{position:relative;height:60vh;min-height:380px;border-radius:14px;overflow:hidden;background:#121622}
+#box{position:relative;height:66vh;min-height:420px;border-radius:14px;overflow:hidden;background:#121622}
 #chart{position:absolute;inset:0}
 input{flex:2;min-width:0;padding:9px;border-radius:10px;border:1px solid #333a4d;background:#161b29;color:#fff;font:14px system-ui}
 canvas#c{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
@@ -25,16 +25,21 @@ canvas#c{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
 <main>
 <h1>ทีมทองSmc <span id="px"></span></h1>
 <small id="st">กำลังโหลด...</small>
+<div class="row"><button id="t1" class="on">กราฟ</button><button id="t2">แผนเทรด</button></div>
 <div class="row" id="syms"></div>
 <div class="row" id="tfs"></div>
-<div class="row"><input id="hfm" type="number" inputmode="decimal" placeholder="ราคา Sell HFM"><button id="set">ปรับให้ตรง</button><button id="clr">ล้าง</button></div>
-<div class="row"><button id="auto">ทองปรับอัตโนมัติ: เปิด</button></div>
-<small id="off"></small>
+<div id="v1">
 <div id="box"><div id="chart"></div><canvas id="c"></canvas></div>
 <small><span style="color:#e8b34b">— EMA9</span> &nbsp; <span style="color:#a98bff">— EMA20</span></small>
 <div class="row"><button id="now">ไปแท่งล่าสุด</button></div>
+</div>
+<div id="v2" hidden>
 <div id="plan"></div>
-<p><small>v7 · ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
+<div class="row"><input id="hfm" type="number" inputmode="decimal" placeholder="ราคา Sell HFM"><button id="set">ปรับให้ตรง</button><button id="clr">ล้าง</button></div>
+<div class="row"><button id="auto">ทองปรับอัตโนมัติ: เปิด</button></div>
+<small id="off"></small>
+</div>
+<p><small>v8 · ข้อมูลจาก Binance · ทองใช้ PAXGUSDT ซึ่งต่างจาก XAUUSD ของโบรกเกอร์ · สัญญาณอัตโนมัติผิดพลาดได้ ไม่ใช่คำแนะนำการลงทุน</small></p>
 </main>
 <script>
 const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
@@ -48,8 +53,8 @@ function analyze(){
   let sh=null,sl=null,trend=0;
   for(let i=S*2;i<n;i++){
     const p=i-S,w=K.slice(p-S,i+1);
-    if(K[p].h==Math.max(...w.map(k=>k.h))){sh={i:p,v:K[p].h};highs.push(sh)}
-    if(K[p].l==Math.min(...w.map(k=>k.l))){sl={i:p,v:K[p].l};lows.push(sl)}
+    if(K[p].h==Math.max(...w.map(k=>k.h))&&K.slice(p-S,p).every(k=>k.h<K[p].h)){sh={i:p,v:K[p].h};highs.push(sh)}
+    if(K[p].l==Math.min(...w.map(k=>k.l))&&K.slice(p-S,p).every(k=>k.l>K[p].l)){sl={i:p,v:K[p].l};lows.push(sl)}
     for(const [s,d] of [[sh,1],[sl,-1]]){
       if(s&&!s.done&&(K[i].c-s.v)*d>0){
         s.done=true;breaks.push({a:s.i,b:i,v:s.v,d,type:trend&&trend!=d?'CHoCH':'BOS'});trend=d;
@@ -130,21 +135,26 @@ function overlay(){
   const d=devicePixelRatio||1,w=cv.parentNode.clientWidth,h=cv.parentNode.clientHeight;
   if(cv.width!=Math.round(w*d)||cv.height!=Math.round(h*d)){cv.width=w*d;cv.height=h*d;cv.style.width=w+'px';cv.style.height=h+'px'}
   g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
-  if(!A)return;
+  if(!A||!w)return;
   const ts=chart.timeScale(),R=ts.width(),B=h-ts.height(),X=i=>ts.logicalToCoordinate(i),Y=v=>candles.priceToCoordinate(v);
   if(X(0)===null||Y(K[0].c)===null)return;
   g.save();g.beginPath();g.rect(0,0,R,B);g.clip();
-  const txt=(t,x,y,c,al)=>{g.fillStyle=c;g.font='600 11px system-ui';g.textAlign=al||'left';g.fillText(t,x,y)};
+  const used=[];
+  const txt=(t,x,y,c,al)=>{g.font='600 11px system-ui';const tw=g.measureText(t).width,x0=al=='center'?x-tw/2:al=='right'?x-tw:x;
+    if(used.some(u=>x0<u[1]+2&&x0+tw>u[0]-2&&Math.abs(y-u[2])<12))return;used.push([x0,x0+tw,y]);
+    g.fillStyle=c;g.textAlign=al||'left';g.fillText(t,x,y)};
   const line=(x0,x1,v,c,dash)=>{g.strokeStyle=c;g.lineWidth=1;g.setLineDash(dash?[4,3]:[]);g.beginPath();g.moveTo(x0,Y(v));g.lineTo(x1,Y(v));g.stroke();g.setLineDash([])};
   const zone=(z,c,t)=>{const x=X(z.i);g.fillStyle=c;g.fillRect(x,Y(z.top),R-x,Math.max(2,Y(z.bot)-Y(z.top)));txt(t,Math.max(3,x+3),Y(z.top)+11,'#fff')};
   if(A.ob){zone(A.ob,'rgba(169,139,255,.28)','OB');A.fvgs.slice(-3).forEach(z=>zone(z,'rgba(45,212,191,.2)','FVG'));
     for(const r of [.5,.618,.786]){const v=A.ext-(A.ext-A.lo)*r;line(X(A.start),X(K.length+2),v,'rgba(255,166,77,.55)');txt(r,X(K.length+2)+3,Y(v)+4,'#ffa64d')}}
-  A.swings.slice(-14).forEach(w=>txt(w.t,X(w.i),Y(w.v)+(w.side>0?-6:14),'#c3c9d8','center'));
   A.breaks.slice(-6).forEach(b=>{const c=b.type=='CHoCH'?'#6ec6ff':'#cfd3e0';line(X(b.a),X(b.b),b.v,c,1);txt(b.type,(X(b.a)+X(b.b))/2,Y(b.v)+(b.d>0?-4:12),c,'center')});
+  A.swings.slice(-14).forEach(w=>txt(w.t,X(w.i),Y(w.v)+(w.side>0?-6:14),'#c3c9d8','center'));
   if(A.sweep){const s=A.sweep;g.strokeStyle='#ffd35a';g.beginPath();g.arc(X(s.i),Y(s.v),8,0,6.283);g.stroke();txt('Sweep',X(s.i),Y(s.v)+(s.d>0?20:-12),'#ffd35a','center')}
   g.restore();
 }
 overlay();
+function tab(n){$('v1').hidden=n!=1;$('v2').hidden=n!=2;$('t1').className=n==1?'on':'';$('t2').className=n==2?'on':''}
+$('t1').onclick=()=>tab(1);$('t2').onclick=()=>tab(2);
 $('now').onclick=()=>chart.timeScale().scrollToRealTime();
 function show(){
   const P=A.plan,d=A.trend,row=(a,b)=>`<div><small>${a}</small><b>${b}</b></div>`;
@@ -169,6 +179,8 @@ try{auto=localStorage.getItem('smcAuto')!='0'}catch(e){}
 function setAuto(v){auto=v;try{localStorage.setItem('smcAuto',v?'1':'0')}catch(e){}note()}
 async function sync(){
   if(!auto||sym!='PAXGUSDT'||!L)return;
+  const n=new Date(),d0=n.getUTCDay(),hr=n.getUTCHours();
+  if(d0==6||(d0==5&&hr>=22)||(d0==0&&hr<22)){autoMsg='ตลาดทองปิด ไม่ปรับราคา';if(offs[sym])setOff(0);else note();return}
   const id=req;
   try{
     const j=await(await fetch('https://xaus.com/api/v1/spot',{cache:'no-store'})).json();
